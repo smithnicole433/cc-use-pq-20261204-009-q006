@@ -2,6 +2,7 @@ import { checkInstallation } from '../asset/custody.mjs';
 import { auditAll, staff } from '../asset/sites.mjs';
 import { bulletinStatus, eligibleFrame, packetOf } from '../bulletin/desk.mjs';
 import { checkPacket, verifyFrame } from '../bulletin/verify.mjs';
+import { checkTrialPermit } from '../maintenance/views.mjs';
 import { own, requireValue } from '../../lib/shape.mjs';
 
 function noteProblem(problems, section, id, visit) {
@@ -64,11 +65,66 @@ function verifyPublications(state, actor, problems) {
   }
 }
 
+function verifyMaintenance(state, problems) {
+  const fingerprints = new Set([
+    ...Object.values(state.gateways).map((row) => row.fingerprint),
+    ...Object.values(state.instruments).map((row) => row.fingerprint),
+    ...Object.values(state.proposals).map((row) => row.fingerprint),
+  ]);
+  for (const permit of Object.values(state.trialPermits)) {
+    noteProblem(problems, 'trial-permit', permit.id, () => {
+      checkTrialPermit(state, permit);
+      requireValue(!fingerprints.has(permit.fingerprint), 'trial_identity', '试验密钥混入正式身份');
+      const framesByRun = state.trialFrames[permit.id] ?? {};
+      const runs = Object.values(state.trialRuns).filter((row) => row.permit === permit.id);
+      for (const run of runs) {
+        for (const batchId of run.deliveries) {
+          const batch = own(state.trialBatches, batchId);
+          requireValue(batch && batch.run === run.id && batch.permit === permit.id,
+            'trial_batch', '试验交送与授权对不上');
+        }
+        if (run.review?.status === 'accepted') requireValue(run.head > 0, 'trial_material', '通过的试验没有真实材料');
+      }
+      for (const [runId, table] of Object.entries(framesByRun)) {
+        requireValue(own(state.trialRuns, runId), 'trial_run', '试验序号表没有对应授权');
+        for (const row of Object.values(table)) {
+          requireValue(row.permit === permit.id && row.instrument === permit.instrument &&
+            row.workshop === permit.workshop && own(state.trialRuns, row.run),
+          'trial_frame_owner', '试验读数归属不同');
+        }
+      }
+      const openApplication = Object.values(state.reinstatements)
+        .filter((row) => row.permit === permit.id && !row.decision).length;
+      requireValue(openApplication <= 1, 'reinstatement_open', '同一试验身份出现多个在办返岗申请');
+    });
+  }
+  for (const entry of Object.values(state.reinstatements)) {
+    noteProblem(problems, 'reinstatement', entry.id, () => {
+      const permit = own(state.trialPermits, entry.permit);
+      requireValue(permit && permit.instrument === entry.instrument, 'reinstatement', '返岗申请与试验身份不符');
+      staff(state, entry.applicant, 'maintainer', state.installations[entry.source].site);
+      if (entry.decision?.status === 'approved') {
+        const run = own(state.trialRuns, entry.decision.run);
+        requireValue(run && run.permit === permit.id && run.review?.status === 'accepted',
+          'reinstatement_evidence', '核准采用的试验不存在或未通过');
+        requireValue(entry.decision.actor !== entry.applicant, 'reinstatement_review', '返岗核定缺少独立性');
+      }
+      if (entry.consumed) {
+        const install = own(state.installations, entry.consumed.installation);
+        requireValue(install && install.reinstatement === entry.id && entry.decision?.status === 'approved',
+          'reinstatement_consumed', '返岗核准的消费记录与正式安装不符');
+      }
+    });
+  }
+}
+
 export function verifyState(state, actor) {
   auditAll(state, actor);
   const problems = [];
   for (const install of Object.values(state.installations)) verifyInstall(state, install, problems);
+  verifyMaintenance(state, problems);
   verifyPublications(state, actor, problems);
   return { status: problems.length ? 'inconsistent' : 'consistent', problems,
-    installations: Object.keys(state.installations).length, bulletins: Object.keys(state.bulletins).length };
+    installations: Object.keys(state.installations).length,
+    trialPermits: Object.keys(state.trialPermits ?? {}).length, bulletins: Object.keys(state.bulletins).length };
 }

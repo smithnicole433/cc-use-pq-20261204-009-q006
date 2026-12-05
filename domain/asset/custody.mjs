@@ -2,6 +2,7 @@ import { checkEnvelope, identity } from '../../lib/proof.mjs';
 import { requireValue, object, lookup, page } from '../../lib/shape.mjs';
 import { enrollmentBody, installationOf, instrumentOf } from './installations.mjs';
 import { staff } from './sites.mjs';
+import { checkTrialPermit } from '../maintenance/views.mjs';
 
 export function checkInstallation(state, item) {
   const proposed = lookup(state.proposals, item.proposal, 'custody_proposal', '原安装申请');
@@ -33,8 +34,15 @@ export function historyOfInstrument(state, actor, raw) {
     row.instrument === instrument.id && scope.sites.includes(row.site)).map((row) => ({
     ...checkInstallation(state, row), closure: row.closure, ends: row.ends,
   }));
-  requireValue(rows.length > 0, 'role_scope', '没有可核对的辖内安装记录');
-  return { instrument: instrument.id, ...page(rows, raw) };
+  const trials = Object.values(state.trialPermits)
+    .filter((row) => row.instrument === instrument.id && scope.sites.includes(state.installations[row.source].site))
+    .map((row) => checkTrialPermit(state, row));
+  const reinstatements = Object.values(state.reinstatements)
+    .filter((row) => row.instrument === instrument.id && scope.sites.includes(state.installations[row.source].site))
+    .map((entry) => ({ id: entry.id, permit: entry.permit, source: entry.source, applicant: entry.applicant,
+      at: entry.at, decision: entry.decision, consumed: entry.consumed }));
+  requireValue(rows.length > 0 || trials.length > 0, 'role_scope', '没有可核对的辖内安装记录');
+  return { instrument: instrument.id, ...page(rows, raw), trials, reinstatements };
 }
 
 export function installationProof(state, actor, raw) {

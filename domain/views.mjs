@@ -13,6 +13,8 @@ import { attestBatch } from './transport/attest.mjs';
 import { position } from './transport/receive.mjs';
 import { viewerQueue } from './transport/reconcile.mjs';
 import { missingPositions } from './transport/retention.mjs';
+import { instrumentTrials, permitView, reinstatementView } from './maintenance/views.mjs';
+import { attestTrialBatch } from './maintenance/trials.mjs';
 
 function stationView(state, actor, args) {
   object(args, ['site'], ['after', 'limit']);
@@ -125,6 +127,7 @@ const views = new Map([
   ['site', stationView], ['installation', installationView], ['readings', readingView], ['gaps', gapView],
   ['batch-proof', attestBatch], ['compare', reportPair], ['batch', batchView], ['bulletin', bulletinView], ['packet', packetView], ['verify', checkPacket],
   ['frame-proof', readingProof], ['impact', incidentImpact], ['receipts', receiptView], ['verify-receipt', receiptCheck],
+  ['trial-permit', permitView], ['instrument-trials', instrumentTrials], ['reinstatement', reinstatementView], ['trial-batch-proof', attestTrialBatch],
 ]);
 
 export function inspect(state, actor, raw, current) {

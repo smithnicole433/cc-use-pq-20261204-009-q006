@@ -17,7 +17,8 @@ export function assertNewKey(state, pub) {
   const { fingerprint } = identity(pub);
   requireValue(!Object.values(state.gateways).some((row) => row.fingerprint === fingerprint) &&
     !Object.values(state.instruments).some((row) => row.fingerprint === fingerprint) &&
-    !Object.values(state.proposals).some((row) => row.fingerprint === fingerprint),
+    !Object.values(state.proposals).some((row) => row.fingerprint === fingerprint) &&
+    !Object.values(state.trialPermits ?? {}).some((row) => row.fingerprint === fingerprint),
   'key_used', '此公钥已经登记或正在核准');
   return fingerprint;
 }

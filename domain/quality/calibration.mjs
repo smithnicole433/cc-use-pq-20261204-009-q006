@@ -6,6 +6,10 @@ const bounds = {
   temperature: [-50000, 150000], oxygen: [0, 50000], ph: [0, 14000],
 };
 
+export function calibrationBounds(channel) {
+  return bounds[channel];
+}
+
 export function calibrationOf(state, key) {
   return lookup(state.calibrations, key, 'calibration', '校准依据');
 }

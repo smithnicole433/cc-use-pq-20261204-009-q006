@@ -1,7 +1,12 @@
 import { array, choice, id, ids, integer, lookup, note, object, own, requireValue, time } from '../../lib/shape.mjs';
 
 export const measures = ['oxygen', 'ph', 'temperature'];
-const roles = ['registrar', 'installer', 'inspector', 'receiver', 'publisher', 'auditor'];
+const roles = ['registrar', 'installer', 'maintainer', 'inspector', 'receiver', 'publisher', 'auditor'];
+
+function workshop(raw) {
+  object(raw, ['id', 'name']);
+  return { id: id(raw.id), name: note(raw.name) };
+}
 
 function site(raw) {
   object(raw, ['id', 'name', 'channels', 'maxDelay']);
@@ -10,9 +15,11 @@ function site(raw) {
 }
 
 export function initializeRegistry(raw, actor) {
-  object(raw, ['kind', 'name', 'sites', 'team']);
+  object(raw, ['kind', 'name', 'sites', 'team'], ['workshops']);
   const sites = array(raw.sites, 1, 20, site, (row) => row.id);
   const index = Object.fromEntries(sites.map((row) => [row.id, row]));
+  const rooms = raw.workshops === undefined ? [] : array(raw.workshops, 0, 10, workshop, (row) => row.id);
+  const workshops = Object.fromEntries(rooms.map((row) => [row.id, row]));
   const team = array(raw.team, 6, 90, (entry) => {
     object(entry, ['id', 'role', 'sites']);
     const role = choice(entry.role, roles);
@@ -26,7 +33,7 @@ export function initializeRegistry(raw, actor) {
     const coverage = new Set(team.filter((member) => member.sites.includes(key)).map((row) => row.role));
     requireValue(roles.every((role) => coverage.has(role)), 'site_roles', '每个点位需要相互独立的职责');
   }
-  return { name: note(raw.name), sites: index, team: Object.fromEntries(team.map((row) => [row.id, row])) };
+  return { name: note(raw.name), sites: index, workshops, team: Object.fromEntries(team.map((row) => [row.id, row])) };
 }
 
 export function siteOf(state, key) {

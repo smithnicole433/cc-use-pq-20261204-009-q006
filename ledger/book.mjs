@@ -101,7 +101,7 @@ export class Book {
   }
 
   initialize(actor, at, request, body) {
-    object(body, ['name', 'sites', 'team']);
+    object(body, ['name', 'sites', 'team'], ['workshops']);
     return this.submit(actor, at, request, { ...body, kind: 'initialize' });
   }
 

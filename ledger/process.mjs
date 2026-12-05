@@ -9,6 +9,10 @@ import { receiveBatch } from '../domain/transport/receive.mjs';
 import { closeInvestigation, recordInvestigation } from '../domain/transport/retention.mjs';
 import { draftBulletin, publishBulletin, reviewBulletin } from '../domain/bulletin/desk.mjs';
 import { acknowledgeBulletin, closeReceipt } from '../domain/bulletin/receipts.mjs';
+import { authorizeTrialPermit, authorizeTrialRun, openTrialPermit, proveTrialPermit,
+  reviewTrialRun, terminateTrialPermit } from '../domain/maintenance/permits.mjs';
+import { receiveTrial } from '../domain/maintenance/trials.mjs';
+import { applyReinstatement, decideReinstatement } from '../domain/maintenance/reinstatement.mjs';
 
 const handlers = new Map([
   ['register-gateway', gatewayRegister], ['withdraw-gateway', closeGateway],
@@ -18,6 +22,11 @@ const handlers = new Map([
   ['receive', receiveBatch], ['reconcile-expired', reconcileExpired], ['investigate-gap', recordInvestigation], ['close-gap', closeInvestigation],
   ['draft-bulletin', draftBulletin], ['review-bulletin', reviewBulletin], ['publish-bulletin', publishBulletin],
   ['acknowledge-bulletin', acknowledgeBulletin], ['close-receipt', closeReceipt],
+  ['open-trial-permit', openTrialPermit], ['prove-trial-permit', proveTrialPermit],
+  ['authorize-trial-permit', authorizeTrialPermit], ['authorize-trial-run', authorizeTrialRun],
+  ['receive-trial', receiveTrial], ['review-trial-run', reviewTrialRun],
+  ['terminate-trial-permit', terminateTrialPermit],
+  ['apply-reinstatement', applyReinstatement], ['decide-reinstatement', decideReinstatement],
 ]);
 
 export function processEvent(state, entry) {
@@ -32,7 +41,8 @@ export function processEvent(state, entry) {
     const registry = initializeRegistry(material, actor);
     return {
       state: { now, registry, gateways: {}, instruments: {}, proposals: {}, installations: {},
-        frames: {}, calibrations: {}, batches: {}, investigations: {}, bulletins: {}, receipts: {} },
+        frames: {}, calibrations: {}, batches: {}, investigations: {}, bulletins: {}, receipts: {},
+        trialPermits: {}, trialRuns: {}, trialFrames: {}, trialBatches: {}, reinstatements: {} },
       result: { name: registry.name, sites: Object.keys(registry.sites).sort(), status: 'ready' },
     };
   }

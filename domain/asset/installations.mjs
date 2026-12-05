@@ -1,6 +1,8 @@
 import { checkEnvelope } from '../../lib/proof.mjs';
 import { choice, digest, id, lookup, note, object, own, requireValue } from '../../lib/shape.mjs';
 import { assertNewKey } from './keys.mjs';
+import { reinstatementOf } from '../maintenance/reinstatement.mjs';
+import { permitOf } from '../maintenance/permits.mjs';
 import { siteOf, staff, windowOf } from './sites.mjs';
 
 export function instrumentOf(state, id) {
@@ -24,22 +26,36 @@ export function enrollmentBody(state, row) {
 }
 
 export function proposeInstallation(state, actor, raw, ctx) {
-  object(raw, ['kind', 'instrument', 'site', 'channel', 'serial', 'pub', 'starts', 'ends', 'prior', 'name']);
+  object(raw, ['kind', 'instrument', 'site', 'channel', 'serial', 'pub', 'starts', 'ends', 'prior', 'name'],
+    ['reinstatement']);
   const site = siteOf(state, raw.site);
   staff(state, actor, 'installer', site.id);
   const instrument = id(raw.instrument);
   const serial = id(raw.serial);
   const old = own(state.instruments, instrument);
   const prior = raw.prior === null ? null : id(raw.prior);
+  const reinstatement = raw.reinstatement === undefined || raw.reinstatement === null ? null : id(raw.reinstatement);
   const channel = choice(raw.channel, site.channels);
   const span = windowOf(raw, ctx.now, 120 * 86400000);
   requireValue(old ? old.latest === prior && old.channel === channel && old.serial === serial : prior === null,
     'prior_installation', '换装需要同一仪器、规格与最近一次正式安装');
+  if (old && prior) {
+    const previous = installationOf(state, prior);
+    requireValue(previous.closure?.mode === 'suspect' ? reinstatement !== null : reinstatement === null,
+      'reinstatement_required', '来源存疑仪器的再安装须挂接已核准返岗，正式安装不得使用试验身份替代');
+    if (reinstatement !== null) {
+      const entry = reinstatementOf(state, reinstatement);
+      requireValue(entry.decision?.status === 'approved' && !entry.consumed &&
+        entry.instrument === instrument && entry.source === prior &&
+        permitOf(state, entry.permit).terminated === null,
+      'reinstatement_required', '返岗核准不存在、已使用或其试验资格已终止');
+    }
+  }
   requireValue(!Object.values(state.instruments).some((row) => row.serial === serial && row.id !== instrument),
     'serial_used', '实物序列号已绑定其他仪器');
   requireValue(!Object.values(state.proposals).some((row) => row.instrument === instrument && !row.decision && ctx.now < row.expires),
     'proposal_exists', '已有仍可办理的申请');
-  const row = { id: ctx.id, site: site.id, issuer: actor, instrument, serial, channel, prior, ...span,
+  const row = { id: ctx.id, site: site.id, issuer: actor, instrument, serial, channel, prior, reinstatement, ...span,
     pub: raw.pub, fingerprint: assertNewKey(state, raw.pub), challenge: digest(ctx.entropy),
     expires: Math.min(ctx.now + 600000, span.ends), name: note(raw.name),
     evidence: null, decision: null };
@@ -85,19 +101,39 @@ export function decideInstallation(state, actor, raw, ctx) {
     requireValue(previous.closure !== null || previous.ends <= ctx.now,
       'installation_overlap', '原安装仍在担当有效上报');
   }
+  if (row.reinstatement) {
+    const entry = reinstatementOf(state, row.reinstatement);
+    const permit = permitOf(state, entry.permit);
+    requireValue(entry.decision?.status === 'approved' && !entry.consumed &&
+      entry.instrument === row.instrument && entry.source === row.prior && !permit.terminated,
+    'reinstatement_required', '返岗核准已失效或其试验身份已终止');
+    requireValue(row.fingerprint !== permit.fingerprint, 'trial_identity',
+      '正式持有证明必须重新签发，不能用试验身份替代');
+  }
   requireValue(!Object.values(state.instruments).some((item) => item.serial === row.serial && item.id !== row.instrument),
     'serial_used', '实物序列号已绑定其他仪器');
   const generation = (current?.generation ?? 0) + 1;
   const installation = { id: ctx.id, proposal: row.id, instrument: row.instrument, serial: row.serial,
     pub: row.pub, fingerprint: row.fingerprint, site: row.site, channel: row.channel, generation,
     starts: Math.max(row.starts, ctx.now), ends: row.ends, inspector: actor, registered: ctx.now,
-    closure: null, calibrations: [], head: 0, highestObservation: null };
+    closure: null, calibrations: [], head: 0, highestObservation: null,
+    reinstatement: row.reinstatement };
   state.installations[installation.id] = installation;
   state.instruments[row.instrument] = { id: row.instrument, name: row.name, serial: row.serial, channel: row.channel,
     fingerprint: row.fingerprint, generation, latest: installation.id };
   state.frames[installation.id] = {};
+  if (row.reinstatement) {
+    const entry = reinstatementOf(state, row.reinstatement);
+    entry.consumed = { installation: installation.id, at: ctx.now };
+    const permit = permitOf(state, entry.permit);
+    permit.terminated = { actor, at: ctx.now, reason: '新正式安装验收，试验身份到期终止' };
+    for (const run of Object.values(state.trialRuns).filter((item) => item.permit === permit.id && !item.review)) {
+      run.review = { status: 'terminated', actor, at: ctx.now, note: permit.terminated.reason, frames: run.head };
+    }
+  }
   row.decision = { status: 'accepted', actor, note: reason, at: ctx.now, installation: installation.id };
-  return { installation: installation.id, instrument: installation.instrument, site: installation.site, generation };
+  return { installation: installation.id, instrument: installation.instrument, site: installation.site, generation,
+    reinstatement: row.reinstatement };
 }
 
 export function activeInstallation(state, key, now) {
@@ -113,9 +149,14 @@ export function markInstallation(state, actor, raw, ctx) {
   const entry = installationOf(state, raw.installation);
   staff(state, actor, 'inspector', entry.site);
   const mode = choice(raw.mode, ['retire', 'suspect']);
-  requireValue(!entry.closure || (entry.closure.mode === 'retire' && mode === 'suspect'),
+  requireValue(!entry.closure || (entry.closure.mode === 'retire' && mode === 'suspect') ||
+    (entry.closure.mode === 'suspect' && mode === 'suspect'),
     'closed_installation', '安装已处于同等或更高限制状态');
   const former = entry.closure;
   entry.closure = { mode, at: ctx.now, reason: note(raw.reason), actor, prior: former };
+  if (mode === 'suspect') {
+    entry.sourceFindings ??= [];
+    entry.sourceFindings.push({ at: ctx.now, actor, reason: note(raw.reason) });
+  }
   return entry;
 }
